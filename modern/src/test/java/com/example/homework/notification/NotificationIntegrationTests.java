@@ -42,7 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class NotificationIntegrationTests {
 
     private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
-    private static final String BASE = "/api/legacy/notifications";
+    private static final String BASE = "/api/notifications";
 
     @Autowired private NotificationService service;
     @Autowired private NotificationRepository notifications;

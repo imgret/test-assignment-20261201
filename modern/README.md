@@ -47,15 +47,15 @@ rather than creating it.
 
 | Method | Path | Successful response |
 |---|---|---|
-| POST | `/api/legacy/notifications/send` | 200, completed transaction with notification details |
-| GET | `/api/legacy/notifications/history` | 200, page of transactions with notification details |
-| GET | `/api/legacy/notifications/latest` | 200, latest transaction with notification details; empty body if none |
+| POST | `/api/notifications/send` | 200, completed transaction with notification details |
+| GET | `/api/notifications/history` | 200, page of transactions with notification details |
+| GET | `/api/notifications/latest` | 200, latest transaction with notification details; empty body if none |
 
 ```powershell
 $body = @{ type = 'EMAIL'; target = 'buyer@example.com'; payload = 'hello' } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/legacy/notifications/send -ContentType 'application/json' -Body $body
-Invoke-RestMethod 'http://localhost:8080/api/legacy/notifications/history?page=0&size=20'
-Invoke-RestMethod http://localhost:8080/api/legacy/notifications/latest
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/notifications/send -ContentType 'application/json' -Body $body
+Invoke-RestMethod 'http://localhost:8080/api/notifications/history?page=0&size=20'
+Invoke-RestMethod http://localhost:8080/api/notifications/latest
 ```
 
 `type` is required and must be EMAIL, SMS, or PUSH after locale-independent
@@ -122,7 +122,7 @@ Errors use `application/problem+json`. Domain errors include a stable `code`:
   "title": "Bad Gateway",
   "status": 502,
   "detail": "SMTP Timeout",
-  "instance": "/api/legacy/notifications/send",
+  "instance": "/api/notifications/send",
   "code": "DELIVERY_FAILED"
 }
 ```
