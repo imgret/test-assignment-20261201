@@ -3,7 +3,7 @@ package com.example.homework.notification;
 public class NotificationException extends RuntimeException {
 
     public enum Reason {
-        INVALID_INPUT, UNSUPPORTED_TYPE, BLOCKED, RATE_LIMITED, DELIVERY_FAILED, CIRCUIT_OPEN
+        INVALID_INPUT, BLOCKED, RATE_LIMITED, DELIVERY_FAILED, CIRCUIT_OPEN
     }
 
     private final Reason reason;

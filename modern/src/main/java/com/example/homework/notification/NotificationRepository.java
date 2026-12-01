@@ -1,16 +1,11 @@
 package com.example.homework.notification;
 
-import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface NotificationRepository extends JpaRepository<Notification, Long> {
+public interface NotificationRepository extends JpaRepository<Notification, UUID> {
 
-    long countByTargetAndCreatedAtGreaterThanEqual(String target, Instant since);
-
-    List<Notification> findTop20ByOrderByIdDesc();
-
-    Optional<Notification> findFirstByOrderByIdDesc();
+    Optional<Notification> findByHash(String hash);
 }

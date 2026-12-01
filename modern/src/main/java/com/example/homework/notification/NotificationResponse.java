@@ -1,17 +1,14 @@
 package com.example.homework.notification;
 
 import java.time.Instant;
+import java.util.UUID;
 
 public record NotificationResponse(
-        long id,
-        String type,
-        String target,
-        String payload,
-        String status,
-        int failureCount,
-        long dispatchCount,
-        String blocked,
+        UUID id,
+        NotificationStatus status,
+        boolean blocked,
         String message,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        NotificationDetails notification) {
 }

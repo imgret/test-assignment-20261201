@@ -10,8 +10,8 @@ public class SmsSender implements NotificationSender {
     private static final Logger log = LoggerFactory.getLogger(SmsSender.class);
 
     @Override
-    public Type type() {
-        return Type.SMS;
+    public NotificationType type() {
+        return NotificationType.SMS;
     }
 
     @Override

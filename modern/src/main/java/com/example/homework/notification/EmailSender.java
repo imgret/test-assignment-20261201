@@ -10,8 +10,8 @@ public class EmailSender implements NotificationSender {
     private static final Logger log = LoggerFactory.getLogger(EmailSender.class);
 
     @Override
-    public Type type() {
-        return Type.EMAIL;
+    public NotificationType type() {
+        return NotificationType.EMAIL;
     }
 
     @Override

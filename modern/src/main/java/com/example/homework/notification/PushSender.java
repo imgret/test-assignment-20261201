@@ -10,8 +10,8 @@ public class PushSender implements NotificationSender {
     private static final Logger log = LoggerFactory.getLogger(PushSender.class);
 
     @Override
-    public Type type() {
-        return Type.PUSH;
+    public NotificationType type() {
+        return NotificationType.PUSH;
     }
 
     @Override

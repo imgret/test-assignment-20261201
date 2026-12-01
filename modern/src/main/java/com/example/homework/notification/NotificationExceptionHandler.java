@@ -12,7 +12,7 @@ public class NotificationExceptionHandler extends ResponseEntityExceptionHandler
     @ExceptionHandler(NotificationException.class)
     public ProblemDetail handleNotificationException(NotificationException exception) {
         HttpStatus status = switch (exception.reason()) {
-            case INVALID_INPUT, UNSUPPORTED_TYPE -> HttpStatus.BAD_REQUEST;
+            case INVALID_INPUT -> HttpStatus.BAD_REQUEST;
             case BLOCKED -> HttpStatus.FORBIDDEN;
             case RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS;
             case DELIVERY_FAILED -> HttpStatus.BAD_GATEWAY;

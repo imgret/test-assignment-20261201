@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +22,6 @@ import static com.example.homework.notification.NotificationException.Reason.CIR
 import static com.example.homework.notification.NotificationException.Reason.DELIVERY_FAILED;
 import static com.example.homework.notification.NotificationException.Reason.INVALID_INPUT;
 import static com.example.homework.notification.NotificationException.Reason.RATE_LIMITED;
-import static com.example.homework.notification.NotificationException.Reason.UNSUPPORTED_TYPE;
 
 @Service
 public class NotificationService {
@@ -33,21 +33,28 @@ public class NotificationService {
     private static final String CIRCUIT_MESSAGE = "Circuit breaker OPEN via database state.";
 
     private final NotificationRepository notifications;
-    private final Map<String, NotificationSender> senders;
+    private final NotificationTransactionRepository attempts;
+    private final Map<NotificationType, NotificationSender> senders;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
-    public NotificationService(NotificationRepository notifications,
+    public NotificationService(NotificationRepository notifications, NotificationTransactionRepository attempts,
                                List<NotificationSender> senders, Clock clock,
                                PlatformTransactionManager transactionManager) {
         this.notifications = notifications;
+        this.attempts = attempts;
         this.senders = senders.stream().collect(Collectors.toUnmodifiableMap(
-                sender -> sender.type().name(), Function.identity()));
+                NotificationSender::type, Function.identity()));
+        for (NotificationType type : NotificationType.values()) {
+            if (!this.senders.containsKey(type)) {
+                throw new IllegalStateException("Missing notification sender for " + type);
+            }
+        }
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    public synchronized NotificationResponse processNotification(String type, String target, String payload) {
+    public synchronized NotificationResponse processNotification(NotificationType type, String target, String payload) {
         // Commit before releasing the monitor, including audit records for expected failures.
         DispatchResult result = transaction.execute(status -> {
             try {
@@ -62,62 +69,66 @@ public class NotificationService {
         return result.response();
     }
 
-    private NotificationResponse processDispatch(String type, String target, String payload) {
-        String safeType = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
+    private NotificationResponse processDispatch(NotificationType type, String target, String payload) {
         String safeTarget = target == null ? "" : target.trim();
         String safePayload = payload == null ? "" : payload;
+        if (type == null) {
+            throw new NotificationException(INVALID_INPUT, "Type is mandatory.");
+        }
         if (safeTarget.isEmpty()) {
             throw new NotificationException(INVALID_INPUT, "Target is mandatory.");
         }
-        if (safeType.length() > 32 || safeTarget.length() > 255) {
-            throw new NotificationException(INVALID_INPUT, "Type or target exceeds the maximum length.");
+        if (safeTarget.length() > 255) {
+            throw new NotificationException(INVALID_INPUT, "Target exceeds the maximum length.");
         }
 
         Instant now = clock.instant();
         if (safeTarget.toLowerCase(Locale.ROOT).contains("blocked")) {
             throw new NotificationException(BLOCKED, "Recipient is blocked.");
         }
-        if (notifications.countByTargetAndCreatedAtGreaterThanEqual(safeTarget, now.minus(RATE_WINDOW))
+        if (attempts.countByNotificationTargetAndCreatedAtGreaterThanEqual(safeTarget, now.minus(RATE_WINDOW))
                 >= MAX_RECENT_ATTEMPTS) {
             throw new NotificationException(RATE_LIMITED, "Recipient is rate-limited.");
         }
 
-        var latest = notifications.findFirstByOrderByIdDesc();
-        int failureCount = latest.map(Notification::failureCount).orElse(0);
-        long dispatchCount = latest.map(Notification::dispatchCount).orElse(0L) + 1;
-        Notification notification = notifications.save(new Notification(safeType, safeTarget, safePayload,
-                failureCount, dispatchCount, now));
-        if (failureCount >= MAX_FAILURES) {
-            notification.complete(NotificationStatus.REJECTED, failureCount, CIRCUIT_MESSAGE, clock.instant());
-            log.warn("Notification {} rejected: circuit open", notification.id());
+        var outcomes = attempts.findTop3ByStatusInOrderByCreatedAtDesc(
+                List.of(NotificationStatus.SENT, NotificationStatus.FAILED));
+        boolean circuitOpen = outcomes.size() == MAX_FAILURES
+                && outcomes.stream().allMatch(attempt -> attempt.status() == NotificationStatus.FAILED);
+        String hash = NotificationHash.calculate(type, safeTarget, safePayload);
+        Notification notification = notifications.findByHash(hash).orElseGet(
+                () -> notifications.save(new Notification(type, safeTarget, safePayload, hash)));
+        NotificationTransaction attempt = attempts.save(new NotificationTransaction(notification, now));
+        if (circuitOpen) {
+            attempt.complete(NotificationStatus.REJECTED, CIRCUIT_MESSAGE, clock.instant());
+            log.warn("Notification transaction {} rejected: circuit open", attempt.id());
             throw new NotificationException(CIRCUIT_OPEN, CIRCUIT_MESSAGE);
         }
-        NotificationSender sender = senders.get(safeType);
-        if (sender == null) {
-            String message = "Unsupported type: " + safeType;
-            notification.complete(NotificationStatus.UNSUPPORTED, failureCount, message, clock.instant());
-            log.warn("Notification {} rejected: unsupported type", notification.id());
-            throw new NotificationException(UNSUPPORTED_TYPE, message);
-        }
+        NotificationSender sender = senders.get(type);
         try {
             sender.send(safeTarget, safePayload);
         } catch (DeliveryException exception) {
-            notification.complete(NotificationStatus.FAILED, failureCount + 1, exception.getMessage(), clock.instant());
-            log.warn("Notification {} delivery failed", notification.id());
+            attempt.complete(NotificationStatus.FAILED, exception.getMessage(), clock.instant());
+            log.warn("Notification transaction {} delivery failed", attempt.id());
             throw new NotificationException(DELIVERY_FAILED, exception.getMessage(), exception);
         }
-        notification.complete(NotificationStatus.SENT, 0, "SENT", clock.instant());
-        return notification.toResponse();
+        attempt.complete(NotificationStatus.SENT, "SENT", clock.instant());
+        return attempt.toResponse();
     }
 
     @Transactional(readOnly = true)
-    public List<NotificationResponse> getHistory() {
-        return notifications.findTop20ByOrderByIdDesc().stream().map(Notification::toResponse).toList();
+    public NotificationHistoryPage getHistory(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new NotificationException(INVALID_INPUT, "Page must be non-negative and size must be between 1 and 100.");
+        }
+        var history = attempts.findAllByOrderByCreatedAtDesc(PageRequest.of(page, size));
+        return new NotificationHistoryPage(history.stream().map(NotificationTransaction::toResponse).toList(),
+                page, size, history.getTotalElements(), history.getTotalPages());
     }
 
     @Transactional(readOnly = true)
     public NotificationResponse getLatestState() {
-        return notifications.findFirstByOrderByIdDesc().map(Notification::toResponse).orElse(null);
+        return attempts.findFirstByOrderByCreatedAtDesc().map(NotificationTransaction::toResponse).orElse(null);
     }
 
     private record DispatchResult(NotificationResponse response, NotificationException failure) {
