@@ -61,8 +61,8 @@ Invoke-RestMethod http://localhost:8080/api/legacy/notifications/latest
 `type` is required and must be EMAIL, SMS, or PUSH after locale-independent
 trimming and uppercasing. Missing, null, blank, and unsupported types return 400
 before processing or persistence. There is no UNKNOWN type. `target` is mandatory,
-trimmed, and limited to 255 characters. A null/omitted payload becomes an empty
-string; other payload content is preserved.
+trimmed during processing, and limited to 255 characters. Payload is required and must be non-null;
+an empty string is allowed. Payload content is preserved without modification.
 
 Send and latest return this transaction-centric shape (IDs and hash shown as
 illustrative values):
@@ -130,7 +130,7 @@ Errors use `application/problem+json`. Domain errors include a stable `code`:
 | HTTP status | Cause / domain code | Persistence |
 |---|---|---|
 | 400 | Request validation, unsupported type, malformed JSON | No new notification or attempt |
-| 400 | `INVALID_INPUT` (service validation / pagination) | No new attempt |
+| 400 | `INVALID_INPUT` (pagination) | No new attempt |
 | 403 | `BLOCKED` | No new attempt |
 | 429 | `RATE_LIMITED` | No new attempt |
 | 502 | `DELIVERY_FAILED` | Transaction stored as FAILED |
@@ -149,7 +149,7 @@ content and the attempt; they are not reported as successful sends.
   attempt. This preserves the existing rule, not a managed blacklist.
 - At most three recorded attempts per recipient are allowed in a rolling minute.
   The lower boundary is inclusive: an attempt exactly 60 seconds old still counts.
-  Recipient comparison remains case-sensitive after trimming.
+  Recipient comparison is case-sensitive after trimming leading/trailing whitespace.
 - SENT, FAILED, and circuit-REJECTED attempts count toward that limit. Invalid
   requests (including unsupported types), blocked requests, and rate-limited
   requests do not create attempts or count toward the limit. Rejecting invalid
@@ -159,7 +159,7 @@ content and the attempt; they are not reported as successful sends.
   it. The latest three SENT/FAILED transactions determine this state; REJECTED
   attempts do not change it. There is no cooldown, half-open state, automatic
   recovery, or reset endpoint.
-- Send-body validation happens first. Processing then validates service inputs,
+- Send-body validation happens in the controller. Processing then normalizes inputs,
   checks blocking and rate limiting, records an attempt, and either rejects it
   for an open circuit or invokes delivery.
 

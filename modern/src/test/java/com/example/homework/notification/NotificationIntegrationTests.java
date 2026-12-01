@@ -81,12 +81,26 @@ class NotificationIntegrationTests {
 
     @Test
     void repeatedContentReusesNotificationButCreatesSeparateAttempts() {
-        var first = service.processNotification(SMS, " buyer@example.com ", null);
+        var first = service.processNotification(SMS, "buyer@example.com", "");
         var second = service.processNotification(SMS, "buyer@example.com", "");
         assertThat(first.notification()).isEqualTo(second.notification());
         assertThat(first.id()).isNotEqualTo(second.id());
         assertThat(notifications.count()).isEqualTo(1);
         assertThat(attempts.count()).isEqualTo(2);
+    }
+
+    @Test
+    void targetIsTrimmedForDeliveryIdentityAndRateLimiting() {
+        String target = " buyer@example.com ";
+        var spaced = service.processNotification(EMAIL, target, "hello");
+        verify(emailSender).send("buyer@example.com", "hello");
+        assertThat(spaced.notification().target()).isEqualTo("buyer@example.com");
+        for (int i = 0; i < 2; i++) {
+            var plain = service.processNotification(EMAIL, "buyer@example.com", "hello");
+            assertThat(plain.notification()).isEqualTo(spaced.notification());
+        }
+        assertFailure(EMAIL, target, RATE_LIMITED);
+        assertThat(notifications.count()).isEqualTo(1);
     }
 
     @Test
@@ -135,7 +149,7 @@ class NotificationIntegrationTests {
         for (int i = 0; i < 3; i++) {
             service.processNotification(SMS, "buyer@example.com", "");
         }
-        assertFailure(PUSH, " buyer@example.com ", RATE_LIMITED);
+        assertFailure(PUSH, "buyer@example.com", RATE_LIMITED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         assertFailure(SMS, "buyer@example.com", RATE_LIMITED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60).plusMillis(1));
@@ -160,11 +174,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void validationAndPolicyPrecedenceRemainExplicit() {
-        assertFailure(null, "target", INVALID_INPUT);
-        assertFailure(EMAIL, null, INVALID_INPUT);
-        assertFailure(SMS, " ", INVALID_INPUT);
-        assertFailure(SMS, "x".repeat(256), INVALID_INPUT);
+    void policyPrecedenceRemainsExplicit() {
         assertFailure(SMS, " User-BLOCKED@example.com ", BLOCKED);
         assertThat(attempts.count()).isZero();
         assertThat(notifications.count()).isZero();
@@ -290,7 +300,9 @@ class NotificationIntegrationTests {
             "{}", "{\"type\":\"FAX\",\"target\":\"buyer\"}", "{\"type\":\"\",\"target\":\"buyer\"}",
             "{\"type\":\" \",\"target\":\"buyer\"}", "{\"type\":null,\"target\":\"buyer\"}",
             "{\"type\":1,\"target\":\"buyer\"}", "{\"type\":\"EMAIL\",\"target\":\" \"}",
-            "{\"type\":\"EMAIL\",\"target\":null}", "null", "{broken"
+            "{\"type\":\"EMAIL\",\"target\":null}",
+            "{\"type\":\"EMAIL\",\"target\":\"buyer\"}",
+            "{\"type\":\"EMAIL\",\"target\":\"buyer\",\"payload\":null}", "null", "{broken"
     })
     void invalidRequestsReturn400WithoutPersistence(String body) throws Exception {
         mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON).content(body))
@@ -298,6 +310,15 @@ class NotificationIntegrationTests {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.detail").isString());
+        assertThat(notifications.count()).isZero();
+        assertThat(attempts.count()).isZero();
+    }
+
+    @Test
+    void oversizedTargetReturns400WithoutPersistence() throws Exception {
+        sendRequest("EMAIL", "x".repeat(256))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         assertThat(notifications.count()).isZero();
         assertThat(attempts.count()).isZero();
     }
