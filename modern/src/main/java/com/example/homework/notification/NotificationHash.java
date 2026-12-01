@@ -11,7 +11,7 @@ final class NotificationHash {
     private NotificationHash() {
     }
 
-    static String calculate(NotificationType type, String target, String payload) {
+    public static String calculate(NotificationType type, String target, String payload) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             for (String part : new String[] { type.name(), target, payload }) {

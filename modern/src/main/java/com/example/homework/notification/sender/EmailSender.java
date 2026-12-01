@@ -1,5 +1,7 @@
-package com.example.homework.notification;
+package com.example.homework.notification.sender;
 
+import com.example.homework.notification.DeliveryException;
+import com.example.homework.notification.NotificationType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;

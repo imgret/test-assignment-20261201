@@ -1,5 +1,6 @@
-package com.example.homework.notification;
+package com.example.homework.notification.config;
 
+import com.example.homework.notification.NotificationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;

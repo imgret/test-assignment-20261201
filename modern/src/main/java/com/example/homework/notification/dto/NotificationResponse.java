@@ -1,4 +1,6 @@
-package com.example.homework.notification;
+package com.example.homework.notification.dto;
+
+import com.example.homework.notification.NotificationStatus;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -10,5 +12,5 @@ public record NotificationResponse(
         String message,
         Instant createdAt,
         Instant updatedAt,
-        NotificationDetails notification) {
-}
+        NotificationDetails notification
+) {}

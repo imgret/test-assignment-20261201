@@ -2,7 +2,7 @@ package com.example.homework.notification;
 
 public class DeliveryException extends RuntimeException {
 
-    DeliveryException(String message) {
+    public DeliveryException(String message) {
         super(message);
     }
 }

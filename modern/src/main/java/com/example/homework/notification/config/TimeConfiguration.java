@@ -1,4 +1,4 @@
-package com.example.homework.notification;
+package com.example.homework.notification.config;
 
 import java.time.Clock;
 
@@ -9,7 +9,7 @@ import org.springframework.context.annotation.Configuration;
 class TimeConfiguration {
 
     @Bean
-    Clock clock() {
+    public Clock clock() {
         return Clock.systemUTC();
     }
 }

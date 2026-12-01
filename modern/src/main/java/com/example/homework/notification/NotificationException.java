@@ -8,12 +8,12 @@ public class NotificationException extends RuntimeException {
 
     private final Reason reason;
 
-    NotificationException(Reason reason, String message) {
+    public NotificationException(Reason reason, String message) {
         super(message);
         this.reason = reason;
     }
 
-    NotificationException(Reason reason, String message, Throwable cause) {
+    public NotificationException(Reason reason, String message, Throwable cause) {
         super(message, cause);
         this.reason = reason;
     }

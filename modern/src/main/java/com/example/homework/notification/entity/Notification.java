@@ -1,7 +1,9 @@
-package com.example.homework.notification;
+package com.example.homework.notification.entity;
 
 import java.util.UUID;
 
+import com.example.homework.notification.NotificationType;
+import com.example.homework.notification.dto.NotificationDetails;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -30,14 +32,14 @@ public class Notification {
     protected Notification() {
     }
 
-    Notification(NotificationType type, String target, String payload, String hash) {
+    public Notification(NotificationType type, String target, String payload, String hash) {
         this.type = type;
         this.target = target;
         this.payload = payload;
         this.hash = hash;
     }
 
-    NotificationDetails toResponse() {
+    public NotificationDetails toResponse() {
         return new NotificationDetails(id, type, target, payload, hash);
     }
 }

@@ -1,8 +1,10 @@
-package com.example.homework.notification;
+package com.example.homework.notification.entity;
 
 import java.time.Instant;
 import java.util.UUID;
 
+import com.example.homework.notification.NotificationStatus;
+import com.example.homework.notification.dto.NotificationResponse;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -37,7 +39,7 @@ public class NotificationTransaction {
     protected NotificationTransaction() {
     }
 
-    NotificationTransaction(Notification notification, Instant now) {
+   public NotificationTransaction(Notification notification, Instant now) {
         this.notification = notification;
         this.status = NotificationStatus.NEW;
         this.message = "START";
@@ -45,21 +47,21 @@ public class NotificationTransaction {
         this.updatedAt = now;
     }
 
-    void complete(NotificationStatus status, String message, Instant now) {
+    public void complete(NotificationStatus status, String message, Instant now) {
         this.status = status;
         this.message = message.length() <= 255 ? message : message.substring(0, 255);
         this.updatedAt = now;
     }
 
-    NotificationStatus status() {
+    public NotificationStatus status() {
         return status;
     }
 
-    UUID id() {
+    public UUID id() {
         return id;
     }
 
-    NotificationResponse toResponse() {
+    public NotificationResponse toResponse() {
         return new NotificationResponse(id, status, blocked, message, createdAt, updatedAt,
                 notification.toResponse());
     }

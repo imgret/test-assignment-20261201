@@ -1,5 +1,8 @@
 package com.example.homework.notification;
 
+import com.example.homework.notification.dto.NotificationHistoryPage;
+import com.example.homework.notification.dto.NotificationRequest;
+import com.example.homework.notification.dto.NotificationResponse;
 import jakarta.validation.Valid;
 
 import org.springframework.web.bind.annotation.GetMapping;

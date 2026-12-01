@@ -1,4 +1,6 @@
-package com.example.homework.notification;
+package com.example.homework.notification.dto;
+
+import com.example.homework.notification.NotificationType;
 
 import java.util.UUID;
 
