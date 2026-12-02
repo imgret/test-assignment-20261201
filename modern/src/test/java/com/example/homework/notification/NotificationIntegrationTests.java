@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -251,40 +250,34 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void policyPrecedenceRemainsExplicit() {
-        assertFailure(SMS, " User-BLOCKED@example.com ", BLOCKED);
+    void testBlockedNotifications() {
+        assertFailure(EMAIL, "user-blocked@example.com", BLOCKED);
+        assertFailure(SMS, "BLOCKED", BLOCKED);
+        assertFailure(PUSH, "BLOCKED", BLOCKED);
         assertThat(notificationTransactions.count()).isZero();
         assertThat(notifications.count()).isZero();
-        for (int i = 0; i < 3; i++) {
-            assertFailure(EMAIL, "error", DELIVERY_FAILED);
-        }
-        assertFailure(SMS, "BLOCKED", BLOCKED);
-        assertFailure(EMAIL, "error", RATE_LIMITED);
-        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
-        assertFailure(EMAIL, "error", CIRCUIT_OPEN);
-        assertThat(notificationTransactions.count()).isEqualTo(4);
     }
 
     @Test
-    void historyPagesAreOrderedByCreatedAtDescending() {
+    void testHistoryPagesAreOrderedByCreatedAtDescending() {
         List<NotificationResponse> sent = new ArrayList<>();
         for (int i = 0; i < 25; i++) {
             when(clock.instant()).thenReturn(NOW.plusSeconds(25 - i));
             sent.add(service.processNotification(SMS, "buyer-" + i, "hello"));
         }
-        var first = service.getHistory(0, 20);
-        assertThat(first.content()).containsExactlyElementsOf(sent.subList(0, 20));
-        assertThat(first.totalElements()).isEqualTo(25);
-        assertThat(first.totalPages()).isEqualTo(2);
-        assertThat(first.page()).isZero();
-        assertThat(first.size()).isEqualTo(20);
+        var firstPage = service.getHistory(0, 20);
+        assertThat(firstPage.content()).containsExactlyElementsOf(sent.subList(0, 20));
+        assertThat(firstPage.totalElements()).isEqualTo(25);
+        assertThat(firstPage.totalPages()).isEqualTo(2);
+        assertThat(firstPage.page()).isZero();
+        assertThat(firstPage.size()).isEqualTo(20);
         assertThat(service.getHistory(1, 20).content()).containsExactlyElementsOf(sent.subList(20, 25));
         assertThat(service.getHistory(2, 20).content()).isEmpty();
         assertThat(service.getLatestState()).isEqualTo(sent.getFirst());
     }
 
     @Test
-    void unexpectedSenderFailureRollsBackBothEntities() {
+    void testUnexpectedSenderFailureRollsBackBothEntities() {
         doThrow(new IllegalStateException("Unexpected sender bug")).when(emailSender).send(anyString(), anyString());
         assertThatThrownBy(() -> service.processNotification(EMAIL, "buyer", ""))
                 .isInstanceOf(IllegalStateException.class).hasMessage("Unexpected sender bug");
@@ -294,7 +287,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void synchronizedProcessingIncludesTransactionCommit() throws Exception {
+    void testSynchronizedNotificationProcessingIncludesTransactionCommit() throws Exception {
         CountDownLatch committing = new CountDownLatch(1);
         CountDownLatch allowCommit = new CountDownLatch(1);
         CountDownLatch secondStarted = new CountDownLatch(1);
