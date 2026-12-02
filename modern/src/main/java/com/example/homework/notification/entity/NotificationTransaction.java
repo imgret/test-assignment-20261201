@@ -62,7 +62,6 @@ public class NotificationTransaction {
     }
 
     public NotificationResponse toResponse() {
-        return new NotificationResponse(id, status, blocked, message, createdAt, updatedAt,
-                notification.toResponse());
+        return new NotificationResponse(id, status, blocked, message, createdAt, updatedAt, notification.toResponse());
     }
 }

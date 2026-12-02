@@ -46,7 +46,7 @@ class NotificationIntegrationTests {
 
     @Autowired private NotificationService service;
     @Autowired private NotificationRepository notifications;
-    @Autowired private NotificationTransactionRepository attempts;
+    @Autowired private NotificationTransactionRepository notificationTransactions;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MockMvc mvc;
     @MockitoBean private Clock clock;
@@ -57,7 +57,7 @@ class NotificationIntegrationTests {
         jdbc.update("delete from notification_transaction");
         jdbc.update("delete from notification");
         AtomicLong clockCalls = new AtomicLong();
-        when(clock.instant()).thenAnswer(invocation -> NOW.plusMillis(clockCalls.getAndIncrement() / 2));
+        when(clock.instant()).thenAnswer(invocation -> NOW.plusSeconds(clockCalls.getAndIncrement()));
     }
 
     @ParameterizedTest
@@ -74,7 +74,7 @@ class NotificationIntegrationTests {
         assertThat(response.blocked()).isFalse();
         assertThat(response.message()).isEqualTo("SENT");
         assertThat(response.createdAt()).isEqualTo(NOW);
-        assertThat(response.updatedAt()).isEqualTo(NOW);
+        assertThat(response.updatedAt()).isEqualTo(NOW.plusSeconds(1));
         assertThat(service.getLatestState()).isEqualTo(response);
         assertThat(service.getHistory(0, 20).content()).containsExactly(response);
     }
@@ -86,7 +86,7 @@ class NotificationIntegrationTests {
         assertThat(first.notification()).isEqualTo(second.notification());
         assertThat(first.id()).isNotEqualTo(second.id());
         assertThat(notifications.count()).isEqualTo(1);
-        assertThat(attempts.count()).isEqualTo(2);
+        assertThat(notificationTransactions.count()).isEqualTo(2);
     }
 
     @Test
@@ -120,7 +120,7 @@ class NotificationIntegrationTests {
             assertFailure(EMAIL, "error@example.com", DELIVERY_FAILED);
         }
         assertThat(notifications.count()).isEqualTo(1);
-        assertThat(attempts.count()).isEqualTo(3);
+        assertThat(notificationTransactions.count()).isEqualTo(3);
         assertThat(service.getHistory(0, 20).content())
                 .extracting(NotificationResponse::status).containsOnly(NotificationStatus.FAILED);
         assertThat(service.getHistory(0, 20).content())
@@ -130,7 +130,7 @@ class NotificationIntegrationTests {
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
         assertFailure(PUSH, "another@example.com", CIRCUIT_OPEN);
-        assertThat(attempts.count()).isEqualTo(5);
+        assertThat(notificationTransactions.count()).isEqualTo(5);
     }
 
     @Test
@@ -155,7 +155,7 @@ class NotificationIntegrationTests {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60).plusMillis(1));
         service.processNotification(SMS, "buyer@example.com", "");
         assertThat(notifications.count()).isEqualTo(1);
-        assertThat(attempts.count()).isEqualTo(4);
+        assertThat(notificationTransactions.count()).isEqualTo(4);
     }
 
     @Test
@@ -176,7 +176,7 @@ class NotificationIntegrationTests {
     @Test
     void policyPrecedenceRemainsExplicit() {
         assertFailure(SMS, " User-BLOCKED@example.com ", BLOCKED);
-        assertThat(attempts.count()).isZero();
+        assertThat(notificationTransactions.count()).isZero();
         assertThat(notifications.count()).isZero();
         for (int i = 0; i < 3; i++) {
             assertFailure(EMAIL, "error", DELIVERY_FAILED);
@@ -184,7 +184,7 @@ class NotificationIntegrationTests {
         assertFailure(SMS, "BLOCKED", BLOCKED);
         assertFailure(SMS, "error", RATE_LIMITED);
         assertFailure(SMS, "other", CIRCUIT_OPEN);
-        assertThat(attempts.count()).isEqualTo(4);
+        assertThat(notificationTransactions.count()).isEqualTo(4);
     }
 
     @Test
@@ -211,7 +211,7 @@ class NotificationIntegrationTests {
         assertThatThrownBy(() -> service.processNotification(EMAIL, "buyer", ""))
                 .isInstanceOf(IllegalStateException.class).hasMessage("Unexpected sender bug");
         assertThat(notifications.count()).isZero();
-        assertThat(attempts.count()).isZero();
+        assertThat(notificationTransactions.count()).isZero();
         assertThat(service.getLatestState()).isNull();
     }
 
@@ -249,7 +249,7 @@ class NotificationIntegrationTests {
                 allowCommit.countDown();
                 assertThat(first.get(10, TimeUnit.SECONDS).status()).isEqualTo(NotificationStatus.SENT);
                 assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(service.getLatestState());
-                assertThat(attempts.count()).isEqualTo(2);
+                assertThat(notificationTransactions.count()).isEqualTo(2);
             } finally {
                 allowCommit.countDown();
             }
@@ -268,7 +268,7 @@ class NotificationIntegrationTests {
                 .andExpect(jsonPath("$.blocked").value(false))
                 .andExpect(jsonPath("$.message").value("SENT"))
                 .andExpect(jsonPath("$.createdAt").value(NOW.toString()))
-                .andExpect(jsonPath("$.updatedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.updatedAt").value(NOW.plusSeconds(1).toString()))
                 .andExpect(jsonPath("$.notification.id").isString())
                 .andExpect(jsonPath("$.notification.type").value("EMAIL"))
                 .andExpect(jsonPath("$.notification.target").value("buyer@example.com"))
@@ -311,7 +311,7 @@ class NotificationIntegrationTests {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.detail").isString());
         assertThat(notifications.count()).isZero();
-        assertThat(attempts.count()).isZero();
+        assertThat(notificationTransactions.count()).isZero();
     }
 
     @Test
@@ -320,7 +320,7 @@ class NotificationIntegrationTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
         assertThat(notifications.count()).isZero();
-        assertThat(attempts.count()).isZero();
+        assertThat(notificationTransactions.count()).isZero();
     }
 
     @ParameterizedTest
@@ -339,7 +339,7 @@ class NotificationIntegrationTests {
             sendRequest("SMS", "buyer").andExpect(status().isOk());
         }
         assertThat(notifications.count()).isEqualTo(1);
-        assertThat(attempts.count()).isEqualTo(3);
+        assertThat(notificationTransactions.count()).isEqualTo(3);
         mvc.perform(get(BASE + "/history").param("size", "100"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.size").value(100));
     }
@@ -356,7 +356,7 @@ class NotificationIntegrationTests {
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
         sendRequest("PUSH", "buyer").andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
-        assertThat(attempts.count()).isEqualTo(4);
+        assertThat(notificationTransactions.count()).isEqualTo(4);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
     }
 
