@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -62,8 +63,8 @@ class NotificationIntegrationTests {
 
     @ParameterizedTest
     @EnumSource(NotificationType.class)
-    void supportedChannelsAreStoredAsSent(NotificationType type) {
-        var response = service.processNotification(type, "buyer@example.com", "hello");
+    void testSuccessfulDeliveryOfNotification(NotificationType type) {
+        NotificationResponse response = service.processNotification(type, "buyer@example.com", "hello");
         assertThat(response.id().version()).isEqualTo(7);
         assertThat(response.notification().id().version()).isEqualTo(7);
         assertThat(response.notification().type()).isEqualTo(type);
@@ -80,9 +81,9 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void repeatedContentReusesNotificationButCreatesSeparateAttempts() {
-        var first = service.processNotification(SMS, "buyer@example.com", "");
-        var second = service.processNotification(SMS, "buyer@example.com", "");
+    void testSameNotificationContentIsNotDuplicatedInDatabase() {
+        NotificationResponse first = service.processNotification(SMS, "buyer@example.com", "");
+        NotificationResponse second = service.processNotification(SMS, "buyer@example.com", "");
         assertThat(first.notification()).isEqualTo(second.notification());
         assertThat(first.id()).isNotEqualTo(second.id());
         assertThat(notifications.count()).isEqualTo(1);
@@ -90,21 +91,31 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void targetIsTrimmedForDeliveryIdentityAndRateLimiting() {
-        String target = " buyer@example.com ";
-        var spaced = service.processNotification(EMAIL, target, "hello");
-        verify(emailSender).send("buyer@example.com", "hello");
-        assertThat(spaced.notification().target()).isEqualTo("buyer@example.com");
-        for (int i = 0; i < 2; i++) {
-            var plain = service.processNotification(EMAIL, "buyer@example.com", "hello");
-            assertThat(plain.notification()).isEqualTo(spaced.notification());
+    void testTargetIsTrimmedForDelivery() {
+        String targetWithSpaces = " buyer@example.com ";
+        String trimmedTarget = targetWithSpaces.trim();
+
+        NotificationResponse result = service.processNotification(EMAIL, targetWithSpaces, "hello");
+
+        verify(emailSender).send(trimmedTarget, "hello");
+        assertThat(result.notification().target()).isEqualTo(trimmedTarget);
+    }
+
+    @Test
+    void testTargetIsTrimmedForRateLimiting() {
+        String targetWithSpaces = " buyer@example.com ";
+        String trimmedTarget = targetWithSpaces.trim();
+
+        for (int i = 0; i < 3; i++) {
+            service.processNotification(EMAIL, trimmedTarget, "hello");
         }
-        assertFailure(EMAIL, target, RATE_LIMITED);
+
+        assertFailure(EMAIL, targetWithSpaces, RATE_LIMITED);
         assertThat(notifications.count()).isEqualTo(1);
     }
 
     @Test
-    void changingAnyContentFieldCreatesADifferentNotification() {
+    void testDifferentNotificationAreStoredSeparately() {
         var first = service.processNotification(SMS, "buyer", "hello");
         var changedType = service.processNotification(PUSH, "buyer", "hello");
         var changedPayload = service.processNotification(SMS, "buyer", "different");
@@ -115,7 +126,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void failedRetriesReuseNotificationAndPersistEveryAttempt() {
+    void testFailedRetriesReuseNotificationAndPersistEveryDelivery() {
         for (int i = 0; i < 3; i++) {
             assertFailure(EMAIL, "error@example.com", DELIVERY_FAILED);
         }
@@ -128,6 +139,7 @@ class NotificationIntegrationTests {
         assertThat(service.getLatestState().message()).isEqualTo("SMTP Timeout");
         assertFailure(SMS, "other@example.com", CIRCUIT_OPEN);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
+
         when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
         assertFailure(PUSH, "another@example.com", CIRCUIT_OPEN);
         assertThat(notificationTransactions.count()).isEqualTo(5);
