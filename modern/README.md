@@ -1,9 +1,8 @@
 # Notification dispatch service
 
-A Java 25 / Spring Boot 4.2 service implementing the safeguards in
-`legacy\README.md`. Delivery is **simulated**, not integrated with email, SMS,
-or push providers. The notification controller exposes only send, history,
-and latest.
+A Java 25 / Spring Boot 4.2 service implementing the functionality from the legacy notification service with
+safeguards mentioned in [legacy\README.md](../legacy/README.md). Delivery is **simulated**, not integrated with
+email, SMS, or push providers. The notification controller exposes only `send`, `history`, and `latest` endpoints.
 
 ## Run
 
@@ -20,28 +19,6 @@ The API listens on `http://localhost:8080`. To build and run the executable JAR:
 .\gradlew.bat build
 java -jar .\build\libs\demo-0.0.1-SNAPSHOT.jar
 ```
-
-If a corporate certificate is trusted by Windows but not by Java, configure the
-JDK trust store appropriately. This makes Gradle and its Java processes use the
-Windows certificate store for the current shell, keeping verification enabled:
-
-```powershell
-$env:JAVA_TOOL_OPTIONS = '-Djavax.net.ssl.trustStoreType=Windows-ROOT -Djavax.net.ssl.trustStore=NONE'
-```
-
-## Database upgrade warning
-
-**V2 intentionally deletes all existing notification history**, replacing the
-combined V1 table with notification content and notification transaction tables.
-This also resets the history-based rate limits and circuit state. Back up
-anything needed before starting this version against an existing database.
-There is no history backfill or migration from legacy `ntf_tx` data.
-
-The original executable V1 migration is retained; V2 performs the schema change.
-Databases must have the original V1 checksum. If an earlier experimental version
-of V1 was applied, reconcile that migration history separately before upgrading;
-do not blindly repair checksums. Hibernate validates the Flyway-managed schema
-rather than creating it.
 
 ## API
 
@@ -60,23 +37,21 @@ Invoke-RestMethod http://localhost:8080/api/notifications/latest
 
 `type` is required and must be EMAIL, SMS, or PUSH after locale-independent
 trimming and uppercasing. Missing, null, blank, and unsupported types return 400
-before processing or persistence. There is no UNKNOWN type. `target` is mandatory,
-trimmed during processing, and limited to 255 characters. Payload is required and must be non-null;
-an empty string is allowed. Payload content is preserved without modification.
+before processing or persistence. `target` is mandatory, trimmed during processing, and limited to 255 characters.
+Payload is required and must be non-null; an empty string is allowed. Payload content is preserved without modification.
 
-Send and latest return this transaction-centric shape (IDs and hash shown as
-illustrative values):
+Send and latest return this transaction-centric shape (IDs and hash shown as illustrative values):
 
 ```json
 {
-  "id": "019b21f2-0000-7000-8000-000000000001",
+  "id": "01a235fb-2f37-7460-b62f-4b8426726204",
   "status": "SENT",
   "blocked": false,
   "message": "SENT",
   "createdAt": "2026-12-01T12:00:00Z",
-  "updatedAt": "2026-12-01T12:00:00Z",
+  "updatedAt": "2026-12-01T12:00:01Z",
   "notification": {
-    "id": "019b21f2-0000-7000-8000-000000000002",
+    "id": "01a235fb-50f7-74ed-83b0-c6b96742d1b1",
     "type": "EMAIL",
     "target": "buyer@example.com",
     "payload": "hello",
@@ -85,17 +60,9 @@ illustrative values):
 }
 ```
 
-Responses deliberately replace the earlier flat legacy shape: IDs are UUIDs,
-statuses are enum names, `blocked` is boolean, notification details are nested,
-and failure/dispatch counter snapshots are no longer returned. Timestamps are
-UTC instants. Stored attempts have `blocked=false` because blocked requests are
-rejected before inserting a row.
-
-History accepts zero-based `page` (default 0) and `size` (default 20, range 1..100).
-Negative pages, out-of-range sizes, and non-integer values return 400. Ordering is
-by `created_at` descending; order among equal timestamps is unspecified. Clients cannot
-override this ordering. The response is a stable DTO, not Spring's internal page
-serialization:
+History accepts zero-based `page` (default 0) and `size` (default 20).
+Negative pages, out-of-range sizes, and non-integer values return 400. 
+Ordering is by `created_at` descending; order among equal timestamps is unspecified. Clients cannot override this ordering.
 
 ```json
 {
@@ -109,8 +76,7 @@ serialization:
 
 Nonempty `content` contains transactions in the same shape as send/latest.
 Out-of-range pages have empty content and retain the actual totals.
-Offset pagination is not a snapshot across
-requests: new deliveries can shift later pages.
+Offset pagination is not a snapshot across requests: new deliveries can shift later pages.
 
 ### Errors
 
@@ -144,7 +110,7 @@ content and the attempt; they are not reported as successful sends.
 
 - EMAIL, SMS, and PUSH have injected sender implementations. EMAIL simulates
   `SMTP Timeout` when the target contains the case-sensitive substring `error`.
-  Otherwise all three simulate successful delivery.
+  Otherwise, all three simulate successful delivery.
 - A target containing `blocked`, ignoring case, is rejected before recording an
   attempt. This preserves the existing rule, not a managed blacklist.
 - At most three recorded attempts per recipient and channel are allowed in a
@@ -163,7 +129,7 @@ content and the attempt; they are not reported as successful sends.
   streak, and REJECTED attempts do not change it. Other notifications have
   independent circuits. There is no cooldown, half-open state, automatic
   recovery, or reset endpoint.
-- Send-body validation happens in the controller. Processing then normalizes inputs,
+- Send endpoint's request body validation happens in the controller. Processing then normalizes inputs,
   checks blocking and rate limiting, records an attempt, and either rejects it
   for an open circuit or invokes delivery.
 
@@ -173,62 +139,65 @@ just because an earlier attempt succeeded. There is no automatic retry scheduler
 
 ## Persistence and design decisions
 
-The former V1 implementation notes are implemented by the following model:
+### Schema evolution
 
-| Table | Contents |
-|---|---|
-| `notification` | UUID ID, enum type, target, CLOB payload, unique SHA-256 hash |
-| `notification_transaction` | UUID ID, notification FK, enum status, blocked, message, created/updated timestamps |
+V1 starts from the legacy project's database design: a single `notification`
+table stores notification content together with its status, counters, blocked
+flag, message, and timestamps. Its numeric identity IDs and target/creation-time
+index follow the legacy model.
 
-H2 named domains provide `notification_type` (EMAIL, SMS, PUSH) and
-`notification_transaction_status` (NEW, SENT, FAILED, UNSUPPORTED, REJECTED) enum
-types. Java entities use enums. UNSUPPORTED remains in the requested database
-status vocabulary, but unsupported request types are rejected before persistence,
-so normal processing does not produce that status.
+V2 replaces that table with two tables:
 
-Both tables default their IDs to H2's `random_uuid(7)` (its UUIDv7 syntax).
-Hibernate also generates UUIDv7 IDs for entity inserts. Latest, history, and
-circuit queries order only by `created_at` descending. Recipient, notification/time,
-creation-time, and status/time indexes support reads.
+- `notification` stores reusable content: type, target, payload, and a unique
+  content hash.
+- `notification_transaction` stores each processing attempt and its outcome,
+  referencing the corresponding notification.
 
-Notification identity is SHA-256 over type, target, and payload after the
-normalization described above. Each field is UTF-8 encoded and prefixed by its
-four-byte big-endian byte length; this avoids ambiguous concatenations or
-delimiter collisions. The digest bytes become a lowercase 64-character hex
-string using `HexFormat`. A unique hash constraint enforces content identity.
-Existing content is reused; each accepted delivery attempt references it.
+This split avoids duplicating potentially large payloads for repeated attempts,
+while retaining each attempt in transaction history. Notifications are
+identified by the SHA-256 hash of their normalized type, target, and payload,
+stored as a lowercase hexadecimal string. The unique hash constraint prevents
+duplicate content records; later attempts reuse the existing notification.
+Hash fields are UTF-8 encoded and prefixed with their four-byte big-endian
+byte lengths to prevent ambiguous concatenation.
 
-Spring Data JPA separates persistence from processing. Request/response records
-keep the API independent of entities. Read queries fetch associated notification
-details together, and DTO mapping happens inside read transactions. Centralized
-exception handling maps explicit domain reasons to HTTP errors. An injected
-clock makes time-window tests deterministic.
+V2 uses UUIDv7 IDs for records (generated by Hibernate, with H2
+`random_uuid(7)` defaults). Unlike sequential numeric IDs, UUIDs make it harder
+to guess another record's ID by incrementing or decrementing a visible ID.
+H2 enum domains define notification type and transaction status. Additional
+indexes support recipient lookups, transaction history by notification, latest
+transactions, and status/time queries. History, latest, and circuit queries
+order by `created_at` descending.
 
-A synchronized service method serializes check/send/record processing in the
-single application to prevent concurrent HTTP requests from bypassing recipient
-and channel rate limits, reading stale circuit state, or racing to insert the same notification
-hash. `TransactionTemplate` commits before releasing that monitor,
-including FAILED/REJECTED records before expected domain errors are rethrown.
-Unexpected errors roll back. There are no controller-managed transactions or
-in-memory global counters. Circuit and rate-limit state survives restarts through
-transaction history; deleting history changes those safeguards. Logs do not
-print recipient addresses or payloads.
+The V2 migration intentionally drops the V1 table, so it discards existing
+delivery history and safeguard state.
 
-**The preferred future solution is database-backed leases**, but it is not
-implemented because of the assignment's time constraints. A lease would be
-claimed atomically in a short database transaction, recording an ownership token
-and expiration time. Processing would run outside that transaction, with renewal
-for long-running sends and ownership checks when recording completion. Expiration
-would allow another worker to recover work after a crash without holding a
-database lock or connection throughout delivery.
+### Persistence and concurrency
 
-Replacing the monitor requires coordinating recipient/channel rate limits and per-notification
-circuits as well as individual delivery attempts; a per-attempt lease alone is not
-enough. An expired lease can also leave the original worker still sending.
-Ownership tokens prevent stale database updates, but preventing duplicate external
-delivery requires provider-side idempotency with a stable logical-delivery key.
-These coordination and recovery concerns remain future work; the current
-implementation relies on `synchronized` and supports only one application instance.
+Spring Data JPA is used to simplify database interactions and separate
+persistence from processing. Request/response records keep the API independent
+of entities. Read queries fetch associated notification details together, and
+DTO mapping happens inside read transactions. An injected clock makes
+time-window tests deterministic.
+
+A synchronized service method serializes check/send/record processing in one
+application instance so concurrent requests cannot bypass recipient/channel
+rate limits, read stale circuit state, or race to insert the same notification
+hash. `TransactionTemplate` commits before releasing the monitor, including
+FAILED/REJECTED records before expected domain errors are rethrown. Unexpected
+errors roll back. There are no controller-managed transactions or in-memory
+global counters. Circuit and rate-limit state survives restarts through
+transaction history. Logs do not print recipient addresses or payloads.
+
+This monitor is a throughput bottleneck and coordinates only threads within
+one process; it does not protect the service when multiple instances run on
+different machines. The legacy application's synchronized approach was
+preserved for this implementation. A better distributed approach using
+database-backed claims and leases needs more design and implementation time.
+
+Leases would also need to coordinate rate limits and per-notification circuits,
+handle expired work and stale owners, and use provider idempotency to reduce
+duplicate external delivery. Those concerns remain future work.
 
 Synchronous delivery limits throughput while a send is in progress. This is
 intentional for the current single-instance scope, without queues or distributed
@@ -259,8 +228,7 @@ protect the API and stored content with appropriate access control.
 Authentication and provider integrations are outside this rework's scope.
 
 There is no notification update endpoint, managed blacklist, or automatic circuit
-recovery. The legacy project is unchanged. This README records the rationale
-instead of creating unsolicited Git commits.
+recovery. The legacy project is unchanged.
 
 ## Verification
 
@@ -268,10 +236,3 @@ instead of creating unsolicited Git commits.
 .\gradlew.bat test --tests '*Notification*Tests'
 .\gradlew.bat build
 ```
-
-Coverage includes fresh schema validation, V1-to-V2 migration, UUIDv7 defaults,
-constraints, hash known-answer/framing tests, notification reuse and retries,
-all three endpoints, validation and error mapping, creation-time pagination, committed
-failures/rejections, unexpected-error rollback, the exact rolling-window boundary,
-and commit-before-monitor-release behavior. Service tests have no test-managed
-transactions, so rollback cannot hide missing audit writes.
