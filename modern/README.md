@@ -154,10 +154,12 @@ content and the attempt; they are not reported as successful sends.
   requests (including unsupported types), blocked requests, and rate-limited
   requests do not create attempts or count toward the limit. Rejecting invalid
   types before persistence intentionally replaces the old unsupported audit rows.
-- Three consecutive delivery failures globally, across channels and recipients,
-  permanently open the circuit. A successful send before the threshold resets
-  it. The latest three SENT/FAILED transactions determine this state; REJECTED
-  attempts do not change it. There is no cooldown, half-open state, automatic
+- Three consecutive delivery failures for the same notification permanently
+  open its circuit. A notification is identified by its type, trimmed target,
+  and payload. The latest three SENT/FAILED transactions for that notification
+  determine its state; a successful send before the threshold resets its failure
+  streak, and REJECTED attempts do not change it. Other notifications have
+  independent circuits. There is no cooldown, half-open state, automatic
   recovery, or reset endpoint.
 - Send-body validation happens in the controller. Processing then normalizes inputs,
   checks blocking and rate limiting, records an attempt, and either rejects it
@@ -218,8 +220,8 @@ for long-running sends and ownership checks when recording completion. Expiratio
 would allow another worker to recover work after a crash without holding a
 database lock or connection throughout delivery.
 
-Replacing the monitor requires coordinating recipient rate limits and the global
-circuit as well as individual delivery attempts; a per-attempt lease alone is not
+Replacing the monitor requires coordinating recipient rate limits and per-notification
+circuits as well as individual delivery attempts; a per-attempt lease alone is not
 enough. An expired lease can also leave the original worker still sending.
 Ownership tokens prevent stale database updates, but preventing duplicate external
 delivery requires provider-side idempotency with a stable logical-delivery key.

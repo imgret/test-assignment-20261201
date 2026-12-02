@@ -92,11 +92,12 @@ public class NotificationService {
             throw new NotificationException(RATE_LIMITED, "Recipient is rate-limited.");
         }
 
+        String hash = NotificationHash.calculate(type, trimmedTarget, payload);
         List<NotificationTransaction> outcomes = notificationTransactions
-                .findTop3ByStatusInOrderByCreatedAtDesc(List.of(NotificationStatus.SENT, NotificationStatus.FAILED));
+                .findTop3ByNotificationHashAndStatusInOrderByCreatedAtDesc(
+                        hash, List.of(NotificationStatus.SENT, NotificationStatus.FAILED));
         boolean circuitOpen = outcomes.size() == MAX_FAILURES
                 && outcomes.stream().allMatch(attempt -> attempt.status() == NotificationStatus.FAILED);
-        String hash = NotificationHash.calculate(type, trimmedTarget, payload);
         Notification notification = notifications.findByHash(hash)
                 .orElseGet(() -> notifications.save(new Notification(type, trimmedTarget, payload, hash)));
 

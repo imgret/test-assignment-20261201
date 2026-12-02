@@ -137,23 +137,57 @@ class NotificationIntegrationTests {
         assertThat(service.getHistory(0, 20).content())
                 .extracting(NotificationResponse::id).doesNotHaveDuplicates();
         assertThat(service.getLatestState().message()).isEqualTo("SMTP Timeout");
-        assertFailure(SMS, "other@example.com", CIRCUIT_OPEN);
+        assertThat(service.processNotification(SMS, "other@example.com", "hello").status())
+                .isEqualTo(NotificationStatus.SENT);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
+        assertFailure(EMAIL, " error@example.com ", CIRCUIT_OPEN);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
 
-        when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
-        assertFailure(PUSH, "another@example.com", CIRCUIT_OPEN);
-        assertThat(notificationTransactions.count()).isEqualTo(5);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(86400 + 120));
+        assertFailure(EMAIL, "error@example.com", CIRCUIT_OPEN);
+        assertThat(notificationTransactions.count()).isEqualTo(6);
     }
 
     @Test
-    void successResetsGlobalFailuresAndEmailFailureRemainsCaseSensitive() {
-        assertFailure(EMAIL, "error-1", DELIVERY_FAILED);
-        assertFailure(EMAIL, "error-2", DELIVERY_FAILED);
+    void failuresAndSuccessesOfOtherNotificationsDoNotAffectCircuit() {
+        AtomicLong clockCalls = new AtomicLong();
+        when(clock.instant()).thenAnswer(invocation -> NOW.plusSeconds(clockCalls.getAndAdd(61)));
+        assertFailure(EMAIL, "error", DELIVERY_FAILED);
+        assertFailure(EMAIL, "error-other", DELIVERY_FAILED);
+        assertThatThrownBy(() -> service.processNotification(EMAIL, "error", "different"))
+                .isInstanceOfSatisfying(NotificationException.class,
+                        exception -> assertThat(exception.reason()).isEqualTo(DELIVERY_FAILED));
+        assertFailure(EMAIL, "error", DELIVERY_FAILED);
+        assertThat(service.processNotification(SMS, "error", "hello").status()).isEqualTo(NotificationStatus.SENT);
         assertThat(service.processNotification(EMAIL, "ERROR@example.com", "").status())
                 .isEqualTo(NotificationStatus.SENT);
-        assertFailure(EMAIL, "error-3", DELIVERY_FAILED);
-        assertFailure(EMAIL, "error-4", DELIVERY_FAILED);
-        assertThat(service.processNotification(PUSH, "other", "").status()).isEqualTo(NotificationStatus.SENT);
+        assertFailure(EMAIL, "error", DELIVERY_FAILED);
+        assertFailure(EMAIL, "error", CIRCUIT_OPEN);
+        assertFailure(EMAIL, "error-other", DELIVERY_FAILED);
+        assertThatThrownBy(() -> service.processNotification(EMAIL, "error", "different"))
+                .isInstanceOfSatisfying(NotificationException.class,
+                        exception -> assertThat(exception.reason()).isEqualTo(DELIVERY_FAILED));
+        assertThat(service.processNotification(PUSH, "error", "hello").status()).isEqualTo(NotificationStatus.SENT);
+    }
+
+    @Test
+    void successResetsOnlyTheSameNotificationsFailureStreak() {
+        AtomicLong clockCalls = new AtomicLong();
+        when(clock.instant()).thenAnswer(invocation -> NOW.plusSeconds(clockCalls.getAndAdd(61)));
+        doThrow(new DeliveryException("failure"))
+                .doThrow(new DeliveryException("failure"))
+                .doNothing()
+                .doThrow(new DeliveryException("failure"))
+                .doThrow(new DeliveryException("failure"))
+                .doThrow(new DeliveryException("failure"))
+                .when(emailSender).send("buyer", "hello");
+        assertFailure(EMAIL, "buyer", DELIVERY_FAILED);
+        assertFailure(EMAIL, "buyer", DELIVERY_FAILED);
+        assertThat(service.processNotification(EMAIL, "buyer", "hello").status()).isEqualTo(NotificationStatus.SENT);
+        assertFailure(EMAIL, "buyer", DELIVERY_FAILED);
+        assertFailure(EMAIL, "buyer", DELIVERY_FAILED);
+        assertFailure(EMAIL, "buyer", DELIVERY_FAILED);
+        assertFailure(EMAIL, "buyer", CIRCUIT_OPEN);
     }
 
     @Test
@@ -176,13 +210,13 @@ class NotificationIntegrationTests {
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         service.processNotification(SMS, "error", "");
         assertFailure(PUSH, "error", RATE_LIMITED);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        assertFailure(EMAIL, "error", DELIVERY_FAILED);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(240));
         for (int i = 0; i < 3; i++) {
-            assertFailure(EMAIL, "error-" + i, DELIVERY_FAILED);
+            assertFailure(EMAIL, "error", CIRCUIT_OPEN);
         }
-        for (int i = 0; i < 3; i++) {
-            assertFailure(SMS, "rejected", CIRCUIT_OPEN);
-        }
-        assertFailure(SMS, "rejected", RATE_LIMITED);
+        assertFailure(EMAIL, "error", RATE_LIMITED);
     }
 
     @Test
@@ -195,7 +229,8 @@ class NotificationIntegrationTests {
         }
         assertFailure(SMS, "BLOCKED", BLOCKED);
         assertFailure(SMS, "error", RATE_LIMITED);
-        assertFailure(SMS, "other", CIRCUIT_OPEN);
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        assertFailure(EMAIL, "error", CIRCUIT_OPEN);
         assertThat(notificationTransactions.count()).isEqualTo(4);
     }
 
@@ -366,7 +401,8 @@ class NotificationIntegrationTests {
         }
         sendRequest("SMS", "error").andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
-        sendRequest("PUSH", "buyer").andExpect(status().isServiceUnavailable())
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        sendRequest("EMAIL", "error").andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
         assertThat(notificationTransactions.count()).isEqualTo(4);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);

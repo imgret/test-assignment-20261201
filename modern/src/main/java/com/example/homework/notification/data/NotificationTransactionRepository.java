@@ -17,7 +17,8 @@ public interface NotificationTransactionRepository extends JpaRepository<Notific
 
     long countByNotificationTargetAndCreatedAtGreaterThanEqual(String target, Instant since);
 
-    List<NotificationTransaction> findTop3ByStatusInOrderByCreatedAtDesc(Collection<NotificationStatus> statuses);
+    List<NotificationTransaction> findTop3ByNotificationHashAndStatusInOrderByCreatedAtDesc(
+            String hash, Collection<NotificationStatus> statuses);
 
     @EntityGraph(attributePaths = "notification")
     Optional<NotificationTransaction> findFirstByOrderByCreatedAtDesc();
