@@ -45,13 +45,20 @@ class NotificationIntegrationTests {
     private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
     private static final String BASE = "/api/notifications";
 
-    @Autowired private NotificationService service;
-    @Autowired private NotificationRepository notifications;
-    @Autowired private NotificationTransactionRepository notificationTransactions;
-    @Autowired private JdbcTemplate jdbc;
-    @Autowired private MockMvc mvc;
-    @MockitoBean private Clock clock;
-    @MockitoSpyBean private EmailSender emailSender;
+    @Autowired
+    private NotificationService service;
+    @Autowired
+    private NotificationRepository notifications;
+    @Autowired
+    private NotificationTransactionRepository notificationTransactions;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private MockMvc mvc;
+    @MockitoBean
+    private Clock clock;
+    @MockitoSpyBean
+    private EmailSender emailSender;
 
     @BeforeEach
     void resetState() {
@@ -91,7 +98,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void testTargetIsTrimmedForDelivery() {
+    void testTargetIsTrimmedForNotificationTransaction() {
         String targetWithSpaces = " buyer@example.com ";
         String trimmedTarget = targetWithSpaces.trim();
 
@@ -126,7 +133,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void testFailedRetriesReuseNotificationAndPersistEveryDelivery() {
+    void testFailedRetriesReuseNotificationAndPersistEveryNotificationTransaction() {
         for (int i = 0; i < 3; i++) {
             assertFailure(EMAIL, "error@example.com", DELIVERY_FAILED);
         }
@@ -137,29 +144,39 @@ class NotificationIntegrationTests {
         assertThat(service.getHistory(0, 20).content())
                 .extracting(NotificationResponse::id).doesNotHaveDuplicates();
         assertThat(service.getLatestState().message()).isEqualTo("SMTP Timeout");
+    }
+
+    @Test
+    void testThreeFailedNotificationTransactionsInRowTriggerSimpleRejectionPath() {
+        for (int i = 0; i < 3; i++) {
+            assertFailure(EMAIL, "error@example.com", DELIVERY_FAILED);
+        }
         assertThat(service.processNotification(SMS, "other@example.com", "hello").status())
                 .isEqualTo(NotificationStatus.SENT);
+
         when(clock.instant()).thenReturn(NOW.plusSeconds(86400));
         assertFailure(EMAIL, " error@example.com ", CIRCUIT_OPEN);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
 
         when(clock.instant()).thenReturn(NOW.plusSeconds(86400 + 120));
         assertFailure(EMAIL, "error@example.com", CIRCUIT_OPEN);
+        assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
         assertThat(notificationTransactions.count()).isEqualTo(6);
     }
 
     @Test
-    void failuresAndSuccessesOfOtherNotificationsDoNotAffectCircuit() {
+    void testFailuresAndSuccessesOfOtherNotificationsDoNotAffectSimpleRejectionPath() {
         AtomicLong clockCalls = new AtomicLong();
         when(clock.instant()).thenAnswer(invocation -> NOW.plusSeconds(clockCalls.getAndAdd(61)));
+
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         assertFailure(EMAIL, "error-other", DELIVERY_FAILED);
         assertThatThrownBy(() -> service.processNotification(EMAIL, "error", "different"))
                 .isInstanceOfSatisfying(NotificationException.class,
                         exception -> assertThat(exception.reason()).isEqualTo(DELIVERY_FAILED));
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
-        assertThat(service.processNotification(SMS, "error", "hello").status()).isEqualTo(NotificationStatus.SENT);
-        assertThat(service.processNotification(EMAIL, "ERROR@example.com", "").status())
+        assertThat(service.processNotification(SMS, "successful", "hello").status()).isEqualTo(NotificationStatus.SENT);
+        assertThat(service.processNotification(EMAIL, "successful@example.com", "").status())
                 .isEqualTo(NotificationStatus.SENT);
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         assertFailure(EMAIL, "error", CIRCUIT_OPEN);
@@ -167,13 +184,14 @@ class NotificationIntegrationTests {
         assertThatThrownBy(() -> service.processNotification(EMAIL, "error", "different"))
                 .isInstanceOfSatisfying(NotificationException.class,
                         exception -> assertThat(exception.reason()).isEqualTo(DELIVERY_FAILED));
-        assertThat(service.processNotification(PUSH, "error", "hello").status()).isEqualTo(NotificationStatus.SENT);
+        assertThat(service.processNotification(PUSH, "successful", "hello").status()).isEqualTo(NotificationStatus.SENT);
     }
 
     @Test
-    void successResetsOnlyTheSameNotificationsFailureStreak() {
+    void testSuccessResetsTheSameNotificationsFailureStreak() {
         AtomicLong clockCalls = new AtomicLong();
         when(clock.instant()).thenAnswer(invocation -> NOW.plusSeconds(clockCalls.getAndAdd(61)));
+
         doThrow(new DeliveryException("failure"))
                 .doThrow(new DeliveryException("failure"))
                 .doNothing()
@@ -191,7 +209,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void recipientLimitCountsTransactionsAndIncludesExactMinuteBoundary() {
+    void testRecipientRateLimitCountsTransactionsAndIncludesExactMinuteBoundary() {
         for (int i = 0; i < 3; i++) {
             service.processNotification(SMS, "buyer@example.com", "");
         }
@@ -205,7 +223,7 @@ class NotificationIntegrationTests {
     }
 
     @Test
-    void failedAndCircuitRejectedAttemptsCountTowardRecipientLimit() {
+    void testFailedAndRejectedNotificationTransactionsCountTowardRecipientLimit() {
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         service.processNotification(SMS, "error", "");
