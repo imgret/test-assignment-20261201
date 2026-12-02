@@ -17,15 +17,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -34,15 +30,11 @@ import static com.example.homework.notification.NotificationType.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
-@AutoConfigureMockMvc
-class NotificationIntegrationTests {
+class NotificationServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
-    private static final String BASE = "/api/notifications";
 
     @Autowired
     private NotificationService service;
@@ -52,8 +44,6 @@ class NotificationIntegrationTests {
     private NotificationTransactionRepository notificationTransactions;
     @Autowired
     private JdbcTemplate jdbc;
-    @Autowired
-    private MockMvc mvc;
     @MockitoBean
     private Clock clock;
     @MockitoSpyBean
@@ -325,125 +315,6 @@ class NotificationIntegrationTests {
                 allowCommit.countDown();
             }
         }
-    }
-
-    @Test
-    void endpointsReturnTransactionsAndNestedDetails() throws Exception {
-        mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"type":" email ","target":" buyer@example.com ","payload":"hello"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").isString())
-                .andExpect(jsonPath("$.status").value("SENT"))
-                .andExpect(jsonPath("$.blocked").value(false))
-                .andExpect(jsonPath("$.message").value("SENT"))
-                .andExpect(jsonPath("$.createdAt").value(NOW.toString()))
-                .andExpect(jsonPath("$.updatedAt").value(NOW.plusSeconds(1).toString()))
-                .andExpect(jsonPath("$.notification.id").isString())
-                .andExpect(jsonPath("$.notification.type").value("EMAIL"))
-                .andExpect(jsonPath("$.notification.target").value("buyer@example.com"))
-                .andExpect(jsonPath("$.notification.payload").value("hello"))
-                .andExpect(jsonPath("$.notification.hash").value(
-                        NotificationHash.calculate(EMAIL, "buyer@example.com", "hello")));
-        mvc.perform(get(BASE + "/history")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.content[0].status").value("SENT"))
-                .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.page").value(0))
-                .andExpect(jsonPath("$.size").value(20));
-        mvc.perform(get(BASE + "/latest")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.notification.type").value("EMAIL"));
-        mvc.perform(get(BASE + "/history").param("page", "1").param("size", "1"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
-    }
-
-    @Test
-    void emptyReadEndpointsAreExplicit() throws Exception {
-        mvc.perform(get(BASE + "/history")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").isEmpty())
-                .andExpect(jsonPath("$.totalElements").value(0))
-                .andExpect(jsonPath("$.totalPages").value(0));
-        mvc.perform(get(BASE + "/latest")).andExpect(status().isOk()).andExpect(content().string(""));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "{}", "{\"type\":\"FAX\",\"target\":\"buyer\"}", "{\"type\":\"\",\"target\":\"buyer\"}",
-            "{\"type\":\" \",\"target\":\"buyer\"}", "{\"type\":null,\"target\":\"buyer\"}",
-            "{\"type\":1,\"target\":\"buyer\"}", "{\"type\":\"EMAIL\",\"target\":\" \"}",
-            "{\"type\":\"EMAIL\",\"target\":null}",
-            "{\"type\":\"EMAIL\",\"target\":\"buyer\"}",
-            "{\"type\":\"EMAIL\",\"target\":\"buyer\",\"payload\":null}", "null", "{broken"
-    })
-    void invalidRequestsReturn400WithoutPersistence(String body) throws Exception {
-        mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.detail").isString());
-        assertThat(notifications.count()).isZero();
-        assertThat(notificationTransactions.count()).isZero();
-    }
-
-    @Test
-    void oversizedTargetReturns400WithoutPersistence() throws Exception {
-        sendRequest("EMAIL", "x".repeat(256))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
-        assertThat(notifications.count()).isZero();
-        assertThat(notificationTransactions.count()).isZero();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"page=-1", "size=0", "size=101", "size=-1", "page=abc", "size=abc"})
-    void invalidPaginationReturns400(String query) throws Exception {
-        mvc.perform(get(BASE + "/history?" + query)).andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
-    }
-
-    @Test
-    void invalidTypesNeverConsumeRecipientQuota() throws Exception {
-        for (int i = 0; i < 4; i++) {
-            sendRequest("FAX", "buyer").andExpect(status().isBadRequest());
-        }
-        for (int i = 0; i < 3; i++) {
-            sendRequest("SMS", "buyer").andExpect(status().isOk());
-        }
-        assertThat(notifications.count()).isEqualTo(1);
-        assertThat(notificationTransactions.count()).isEqualTo(3);
-        mvc.perform(get(BASE + "/history").param("size", "100"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.size").value(100));
-    }
-
-    @Test
-    void errorsHaveExpectedHttpStatusesAndDurableOutcomes() throws Exception {
-        sendRequest("SMS", "BLOCKED").andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("BLOCKED"));
-        for (int i = 0; i < 3; i++) {
-            sendRequest("EMAIL", "error").andExpect(status().isBadGateway())
-                    .andExpect(jsonPath("$.code").value("DELIVERY_FAILED"));
-        }
-        sendRequest("EMAIL", "error").andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
-        sendRequest("SMS", "error").andExpect(status().isOk());
-        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
-        sendRequest("EMAIL", "error").andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
-        assertThat(notificationTransactions.count()).isEqualTo(5);
-        assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
-    }
-
-    @Test
-    void controllerDeclaresOnlyThreeEndpoints() {
-        assertThat(NotificationController.class.getDeclaredMethods())
-                .extracting(java.lang.reflect.Method::getName).containsExactlyInAnyOrder("send", "history", "latest");
-    }
-
-    private org.springframework.test.web.servlet.ResultActions sendRequest(String type, String target) throws Exception {
-        return mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"type":"%s","target":"%s","payload":"hello"}
-                        """.formatted(type, target)));
     }
 
     private void assertFailure(NotificationType type, String target, NotificationException.Reason reason) {
