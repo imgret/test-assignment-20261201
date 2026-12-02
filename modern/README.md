@@ -147,9 +147,11 @@ content and the attempt; they are not reported as successful sends.
   Otherwise all three simulate successful delivery.
 - A target containing `blocked`, ignoring case, is rejected before recording an
   attempt. This preserves the existing rule, not a managed blacklist.
-- At most three recorded attempts per recipient are allowed in a rolling minute.
-  The lower boundary is inclusive: an attempt exactly 60 seconds old still counts.
-  Recipient comparison is case-sensitive after trimming leading/trailing whitespace.
+- At most three recorded attempts per recipient and channel are allowed in a
+  rolling minute, regardless of payload. Different channels have independent
+  limits for the same recipient. The lower boundary is inclusive: an attempt
+  exactly 60 seconds old still counts. Recipient comparison is case-sensitive
+  after trimming leading/trailing whitespace.
 - SENT, FAILED, and circuit-REJECTED attempts count toward that limit. Invalid
   requests (including unsupported types), blocked requests, and rate-limited
   requests do not create attempts or count toward the limit. Rejecting invalid
@@ -204,7 +206,7 @@ clock makes time-window tests deterministic.
 
 A synchronized service method serializes check/send/record processing in the
 single application to prevent concurrent HTTP requests from bypassing recipient
-rate limits, reading stale circuit state, or racing to insert the same notification
+and channel rate limits, reading stale circuit state, or racing to insert the same notification
 hash. `TransactionTemplate` commits before releasing that monitor,
 including FAILED/REJECTED records before expected domain errors are rethrown.
 Unexpected errors roll back. There are no controller-managed transactions or
@@ -220,7 +222,7 @@ for long-running sends and ownership checks when recording completion. Expiratio
 would allow another worker to recover work after a crash without holding a
 database lock or connection throughout delivery.
 
-Replacing the monitor requires coordinating recipient rate limits and per-notification
+Replacing the monitor requires coordinating recipient/channel rate limits and per-notification
 circuits as well as individual delivery attempts; a per-attempt lease alone is not
 enough. An expired lease can also leave the original worker still sending.
 Ownership tokens prevent stale database updates, but preventing duplicate external

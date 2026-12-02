@@ -87,7 +87,8 @@ public class NotificationService {
             throw new NotificationException(BLOCKED, "Recipient is blocked.");
         }
         long recentNotificationTransactions = notificationTransactions
-                .countByNotificationTargetAndCreatedAtGreaterThanEqual(trimmedTarget, now.minus(RATE_WINDOW));
+                .countByNotificationTypeAndNotificationTargetAndCreatedAtGreaterThanEqual(
+                        type, trimmedTarget, now.minus(RATE_WINDOW));
         if (recentNotificationTransactions >= MAX_RECENT_ATTEMPTS) {
             throw new NotificationException(RATE_LIMITED, "Recipient is rate-limited.");
         }

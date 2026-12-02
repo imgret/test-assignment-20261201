@@ -213,7 +213,7 @@ class NotificationIntegrationTests {
         for (int i = 0; i < 3; i++) {
             service.processNotification(SMS, "buyer@example.com", "");
         }
-        assertFailure(PUSH, "buyer@example.com", RATE_LIMITED);
+        assertFailure(SMS, "buyer@example.com", RATE_LIMITED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         assertFailure(SMS, "buyer@example.com", RATE_LIMITED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60).plusMillis(1));
@@ -223,14 +223,27 @@ class NotificationIntegrationTests {
     }
 
     @Test
+    void testRecipientRateLimitsAreIndependentAcrossChannelsAndTargets() {
+        for (NotificationType type : NotificationType.values()) {
+            for (int i = 0; i < 3; i++) {
+                assertThat(service.processNotification(type, "buyer", "payload-" + i).status())
+                        .isEqualTo(NotificationStatus.SENT);
+            }
+            assertFailure(type, "buyer", RATE_LIMITED);
+        }
+        assertThat(service.processNotification(EMAIL, "other", "hello").status()).isEqualTo(NotificationStatus.SENT);
+        assertThat(notificationTransactions.count()).isEqualTo(10);
+    }
+
+    @Test
     void testFailedAndRejectedNotificationTransactionsCountTowardRecipientLimit() {
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
-        service.processNotification(SMS, "error", "");
-        assertFailure(PUSH, "error", RATE_LIMITED);
-        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertFailure(EMAIL, "error", DELIVERY_FAILED);
-        when(clock.instant()).thenReturn(NOW.plusSeconds(240));
+        assertFailure(EMAIL, "error", RATE_LIMITED);
+
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+
         for (int i = 0; i < 3; i++) {
             assertFailure(EMAIL, "error", CIRCUIT_OPEN);
         }
@@ -246,7 +259,7 @@ class NotificationIntegrationTests {
             assertFailure(EMAIL, "error", DELIVERY_FAILED);
         }
         assertFailure(SMS, "BLOCKED", BLOCKED);
-        assertFailure(SMS, "error", RATE_LIMITED);
+        assertFailure(EMAIL, "error", RATE_LIMITED);
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertFailure(EMAIL, "error", CIRCUIT_OPEN);
         assertThat(notificationTransactions.count()).isEqualTo(4);
@@ -417,12 +430,13 @@ class NotificationIntegrationTests {
             sendRequest("EMAIL", "error").andExpect(status().isBadGateway())
                     .andExpect(jsonPath("$.code").value("DELIVERY_FAILED"));
         }
-        sendRequest("SMS", "error").andExpect(status().isTooManyRequests())
+        sendRequest("EMAIL", "error").andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        sendRequest("SMS", "error").andExpect(status().isOk());
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         sendRequest("EMAIL", "error").andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
-        assertThat(notificationTransactions.count()).isEqualTo(4);
+        assertThat(notificationTransactions.count()).isEqualTo(5);
         assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
     }
 
