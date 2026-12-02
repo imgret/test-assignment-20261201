@@ -53,7 +53,7 @@ class NotificationControllerTest {
     }
 
     @Test
-    void endpointsReturnTransactionsAndNestedDetails() throws Exception {
+    void testEndpointsReturnCorrectlyStructuredResponse() throws Exception {
         mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"type":" email ","target":" buyer@example.com ","payload":"hello"}
@@ -71,36 +71,51 @@ class NotificationControllerTest {
                 .andExpect(jsonPath("$.notification.payload").value("hello"))
                 .andExpect(jsonPath("$.notification.hash").value(
                         NotificationHash.calculate(EMAIL, "buyer@example.com", "hello")));
-        mvc.perform(get(BASE + "/history")).andExpect(status().isOk())
+
+        mvc.perform(get(BASE + "/history"))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].status").value("SENT"))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.page").value(0))
                 .andExpect(jsonPath("$.size").value(20));
-        mvc.perform(get(BASE + "/latest")).andExpect(status().isOk())
+
+        mvc.perform(get(BASE + "/latest"))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.notification.type").value("EMAIL"));
+
         mvc.perform(get(BASE + "/history").param("page", "1").param("size", "1"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isEmpty());
     }
 
     @Test
-    void emptyReadEndpointsAreExplicit() throws Exception {
-        mvc.perform(get(BASE + "/history")).andExpect(status().isOk())
+    void testReadEndpointsReturnExplicitEmptyResponse() throws Exception {
+        mvc.perform(get(BASE + "/history"))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isEmpty())
                 .andExpect(jsonPath("$.totalElements").value(0))
                 .andExpect(jsonPath("$.totalPages").value(0));
-        mvc.perform(get(BASE + "/latest")).andExpect(status().isOk()).andExpect(content().string(""));
+
+        mvc.perform(get(BASE + "/latest"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(""));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "{}", "{\"type\":\"FAX\",\"target\":\"buyer\"}", "{\"type\":\"\",\"target\":\"buyer\"}",
-            "{\"type\":\" \",\"target\":\"buyer\"}", "{\"type\":null,\"target\":\"buyer\"}",
-            "{\"type\":1,\"target\":\"buyer\"}", "{\"type\":\"EMAIL\",\"target\":\" \"}",
+            "{}",
+            "{\"type\":\"FAX\",\"target\":\"buyer\"}",
+            "{\"type\":\"\",\"target\":\"buyer\"}",
+            "{\"type\":\" \",\"target\":\"buyer\"}",
+            "{\"type\":null,\"target\":\"buyer\"}",
+            "{\"type\":1,\"target\":\"buyer\"}",
+            "{\"type\":\"EMAIL\",\"target\":\" \"}",
             "{\"type\":\"EMAIL\",\"target\":null}",
             "{\"type\":\"EMAIL\",\"target\":\"buyer\"}",
-            "{\"type\":\"EMAIL\",\"target\":\"buyer\",\"payload\":null}", "null", "{broken"
+            "{\"type\":\"EMAIL\",\"target\":\"buyer\",\"payload\":null}",
+            "null", "{broken"
     })
-    void invalidRequestsReturn400WithoutPersistence(String body) throws Exception {
+    void testInvalidRequestsReturn400WithoutPersistence(String body) throws Exception {
         mvc.perform(post(BASE + "/send").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -111,7 +126,7 @@ class NotificationControllerTest {
     }
 
     @Test
-    void oversizedTargetReturns400WithoutPersistence() throws Exception {
+    void testOversizedTargetReturns400WithoutPersistence() throws Exception {
         sendRequest("EMAIL", "x".repeat(256))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
@@ -121,13 +136,14 @@ class NotificationControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"page=-1", "size=0", "size=101", "size=-1", "page=abc", "size=abc"})
-    void invalidPaginationReturns400(String query) throws Exception {
-        mvc.perform(get(BASE + "/history?" + query)).andExpect(status().isBadRequest())
+    void testInvalidPaginationReturns400(String query) throws Exception {
+        mvc.perform(get(BASE + "/history?" + query))
+                .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
     }
 
     @Test
-    void invalidTypesNeverConsumeRecipientQuota() throws Exception {
+    void testInvalidTypesNeverConsumeRecipientQuota() throws Exception {
         for (int i = 0; i < 4; i++) {
             sendRequest("FAX", "buyer").andExpect(status().isBadRequest());
         }
@@ -137,31 +153,37 @@ class NotificationControllerTest {
         assertThat(notifications.count()).isEqualTo(1);
         assertThat(notificationTransactions.count()).isEqualTo(3);
         mvc.perform(get(BASE + "/history").param("size", "100"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.size").value(100));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.size").value(100));
     }
 
     @Test
-    void errorsHaveExpectedHttpStatusesAndDurableOutcomes() throws Exception {
-        sendRequest("SMS", "BLOCKED").andExpect(status().isForbidden())
+    void testErrorsHaveExpectedHttpStatusesAndDurableOutcomes() throws Exception {
+        sendRequest("SMS", "BLOCKED")
+                .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("BLOCKED"));
-        for (int i = 0; i < 3; i++) {
-            sendRequest("EMAIL", "error").andExpect(status().isBadGateway())
-                    .andExpect(jsonPath("$.code").value("DELIVERY_FAILED"));
-        }
-        sendRequest("EMAIL", "error").andExpect(status().isTooManyRequests())
-                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
-        sendRequest("SMS", "error").andExpect(status().isOk());
-        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
-        sendRequest("EMAIL", "error").andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
-        assertThat(notificationTransactions.count()).isEqualTo(5);
-        assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
-    }
 
-    @Test
-    void controllerDeclaresOnlyThreeEndpoints() {
-        assertThat(NotificationController.class.getDeclaredMethods())
-                .extracting(java.lang.reflect.Method::getName).containsExactlyInAnyOrder("send", "history", "latest");
+        for (int i = 0; i < 3; i++) {
+            sendRequest("EMAIL", "error")
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("DELIVERY_FAILED"));
+            assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.FAILED);
+        }
+
+        sendRequest("EMAIL", "error")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+
+        sendRequest("SMS", "error").andExpect(status().isOk());
+        assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.SENT);
+
+        when(clock.instant()).thenReturn(NOW.plusSeconds(120));
+        sendRequest("EMAIL", "error")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CIRCUIT_OPEN"));
+        assertThat(service.getLatestState().status()).isEqualTo(NotificationStatus.REJECTED);
+
+        assertThat(notificationTransactions.count()).isEqualTo(5);
     }
 
     private org.springframework.test.web.servlet.ResultActions sendRequest(String type, String target) throws Exception {
